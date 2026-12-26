@@ -1,0 +1,61 @@
+name: Publish website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - release.sha256
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify the selected web release
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r checksum archive < release.sha256
+          [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$archive" =~ ^Tarot_Archive_Web_(v[0-9]+)\.zip$ ]]
+          tag="${BASH_REMATCH[1]}"
+          curl --fail --show-error --location --retry 3 --proto '=https' --output "$archive" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$archive"
+          sha256sum --check --strict release.sha256
+          unzip -q "$archive" -d site
+          for page in index.html pages/spreads/index.html pages/guide/index.html pages/guide/design-system/index.html; do
+            test -s "site/$page"
+          done
+          test -z "$(find site \( -type l -o -name '.*' -o -name '*.map' -o -name '*.ts' -o -name '*.tsx' -o -name '*.env' \) -print -quit)"
+      - name: Upload the verified website
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ./site
+
+  deploy:
+    needs: verify
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
